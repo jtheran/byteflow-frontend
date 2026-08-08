@@ -3,85 +3,47 @@
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '@/services/api.client';
 import { useAuth } from '@/context/AuthContext';
+import { formatCurrency } from '@/lib/format';
+import type { DashboardData } from '@/types/dashboard.types';
 import { 
   DollarSign, 
   TrendingUp, 
   AlertTriangle, 
   ShoppingBag, 
-  TrendingDown,
   ArrowUpRight,
   CreditCard
 } from 'lucide-react';
 
-// Interfaces basadas estrictamente en tu JSON de respuesta
-interface Financials {
-  totalSalesRevenue: number;
-  totalPurchasesCost: number;
-  estimatedNetProfit: number;
-  averageTicket: number;
-  totalSalesCount: number;
-}
-
-interface CriticalItem {
-  name: string;
-  stock: number;
-  minStock: number;
-}
-
-interface TopProduct {
-  name: string;
-  sku: string;
-  quantitySold: number;
-}
-
-interface PaymentMethod {
-  method: string;
-  count: number;
-  total: number;
-}
-
-interface DashboardData {
-  financials: Financials;
-  inventoryStatus: {
-    totalActiveProducts: number;
-    lowStockAlertCount: number;
-    criticalItems: CriticalItem[];
-  };
-  topSellingProducts: TopProduct[];
-  todayPaymentMethodsSquare: PaymentMethod[];
-}
-
 export default function DashboardPage() {
   const { user } = useAuth();
+  const isAdmin = user?.role?.name === 'ADMIN';
   const [metrics, setMetrics] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Solo ADMIN arranca cargando; los demás roles ven la vista inmediatamente
+  const [loading, setLoading] = useState(isAdmin);
 
   useEffect(() => {
-    // Aquí puedes reemplazarlo con tu llamada real: const res = await axios.get('/admin/dashboard')
-    // Simulando la carga del endpoint provisto:
+    if (!isAdmin) return;
+
+    let cancelled = false;
+
     const fetchDashboardData = async () => {
       try {
-        
-        const response = await apiClient.get('/admin/dashboard')
-        setMetrics(response.data.analytics);
+        const response = await apiClient.get('/admin/dashboard');
+        if (!cancelled) setMetrics(response.data.analytics);
       } catch (error) {
         console.error("Error cargando analíticas del dashboard", error);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
-    if (user?.role?.name === 'ADMIN') {
-      fetchDashboardData();
-    } else {
-      setLoading(false);
-    }
-  }, [user]);
+    fetchDashboardData();
 
-  // Formateador de moneda regional estándar
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(value);
-  };
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
+
 
   if (loading) {
     return <div className="text-center py-12 text-slate-500 font-medium animate-pulse">Cargando métricas analíticas de ByteFlow...</div>;
@@ -96,7 +58,7 @@ export default function DashboardPage() {
       </div>
 
       {/* 🚀 VISTA CONDICIONAL BASADA EN ROLES */}
-      {user?.role?.name === 'ADMIN' || !user ? (
+      {user?.role?.name === 'ADMIN' ? (
         // --- PANEL DE ADMINISTRADOR DINÁMICO ---
         <div className="space-y-6">
           
@@ -108,7 +70,7 @@ export default function DashboardPage() {
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wide text-slate-400">Ventas Totales</h3>
                 <p className="mt-2 text-2xl font-extrabold text-slate-900">{formatCurrency(metrics?.financials.totalSalesRevenue || 0)}</p>
-                <span className="text-xs text-slate-500 font-medium">{metrics?.financials.totalSalesCount} transacciones</span>
+                <span className="text-xs text-slate-500 font-medium">{metrics?.financials.totalSalesCount ?? 0} transacciones</span>
               </div>
               <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
                 <DollarSign size={24} />
@@ -143,10 +105,11 @@ export default function DashboardPage() {
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex items-center justify-between">
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wide text-slate-400">Alertas Stock</h3>
-                <p className="mt-2 text-2xl font-extrabold text-amber-600">{metrics?.inventoryStatus.lowStockAlertCount} Críticos</p>
-                <span className="text-xs text-slate-500 font-medium">{metrics?.inventoryStatus.totalActiveProducts} Productos activos</span>
+                <p className="mt-2 text-2xl font-extrabold text-amber-600">{metrics?.inventoryStatus.lowStockAlertCount ?? 0} Críticos</p>
+                <span className="text-xs text-slate-500 font-medium">{metrics?.inventoryStatus.totalActiveProducts ?? 0} Productos activos</span>
               </div>
-              <div className={`p-3 rounded-xl ${metrics?.inventoryStatus.lowStockAlertCount || 0 > 0 ? 'bg-amber-50 text-amber-600' : 'bg-slate-50 text-slate-400'}`}>
+              {/* ✅ Precedencia corregida: primero el valor, luego la comparación */}
+              <div className={`p-3 rounded-xl ${(metrics?.inventoryStatus.lowStockAlertCount ?? 0) > 0 ? 'bg-amber-50 text-amber-600' : 'bg-slate-50 text-slate-400'}`}>
                 <AlertTriangle size={24} />
               </div>
             </div>

@@ -1,14 +1,17 @@
 'use client';
 
-import React, { createContext, useContext, useState } from 'react';
-import { logoutSubmit } from '@/services/auth.service';
-import { UserSession } from '../types/auth.types';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { loginSubmit, logoutSubmit, getProfile } from '@/services/auth.service';
+import type { UserSession } from '../types/auth.types';
 import { useRouter } from 'next/navigation';
 
 interface AuthContextType {
   user: UserSession | null;
-  login: (userData: UserSession, accessToken: string, refreshToken: string) => void;
-  logout: () => void;
+  /** Llama a POST /auth/login, guarda tokens y redirige a /dashboard */
+  login: (email: string, password: string) => Promise<void>;
+  /** Llama a GET /auth/logout, limpia tokens y redirige al login */
+  logout: () => Promise<void>;
+  /** true mientras se verifica la sesión activa */
   loading: boolean;
 }
 
@@ -16,48 +19,60 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const router = useRouter();
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  // 1. 🛡️ Inicialización Síncrona y Diferida (Lazy Initialization)
-  // Evaluamos el localStorage antes del primer renderizado para evitar desajustes
-  const [authState, setAuthState] = useState<{ user: UserSession | null; loading: boolean }>(() => {
-    if (typeof window !== 'undefined') {
-      const savedUser = localStorage.getItem('byteflow_user');
-      const savedToken = localStorage.getItem('byteflow_token');
-      
-      if (savedUser && savedToken) {
-        return { user: JSON.parse(savedUser), loading: false };
+  // ── Verificar sesión activa al montar ────────────────────────────────
+  // Si hay access_token en localStorage, intentamos obtener el perfil.
+  // Si el access_token expiró, el interceptor de apiClient intentará
+  // refresh automáticamente antes de que lleguemos aquí.
+  useEffect(() => {
+    let cancelled = false;
+
+    const checkSession = async () => {
+      const accessToken = localStorage.getItem('byteflow_access_token');
+      if (!accessToken) {
+        setLoading(false);
+        return;
       }
-    }
-    // Si no hay sesión o estamos en el servidor, nace sin usuario y ya no está cargando
-    return { user: null, loading: false };
-  });
 
-  const login = (userData: UserSession, accessToken: string, refreshToken: string) => {
-    setAuthState({ user: userData, loading: false });
-    localStorage.setItem('byteflow_token', accessToken);
-    localStorage.setItem('byteflow_refresh_token', refreshToken);
-    localStorage.setItem('byteflow_user', JSON.stringify(userData));
-    router.push('/dashboard');
-  };
+      try {
+        const response = await getProfile();
+        if (!cancelled) setUser(response.data.user);
+      } catch {
+        // Token inválido o refresh falló → user queda null
+        localStorage.removeItem('byteflow_access_token');
+        localStorage.removeItem('byteflow_refresh_token');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
 
-  const logout = async () => {
-  try {
-    // 1. Avisamos al backend para que invalide los tokens y limpie Redis
+    checkSession();
+    return () => { cancelled = true; };
+  }, []);
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      // loginSubmit guarda tokens en localStorage
+      const response = await loginSubmit(email, password);
+      setUser(response.data.user);
+      setLoading(false);
+      router.push('/dashboard');
+    },
+    [router]
+  );
+
+  const logout = useCallback(async () => {
+    // logoutSubmit llama GET /auth/logout + limpia localStorage
     await logoutSubmit();
-  } catch (err) {
-    console.error('Falla en la invalidación del token en el servidor', err);
-  } finally {
-    // 2. Limpiamos el cliente de forma obligatoria pase lo que pase
-    setAuthState({ user: null, loading: false });
-    localStorage.removeItem('byteflow_token');
-    localStorage.removeItem('byteflow_refresh_token');
-    localStorage.removeItem('byteflow_user');
+    setUser(null);
+    setLoading(false);
     router.push('/');
-  }
-};
+  }, [router]);
 
   return (
-    <AuthContext.Provider value={{ user: authState.user, login, logout, loading: authState.loading }}>
+    <AuthContext.Provider value={{ user, login, logout, loading }}>
       {children}
     </AuthContext.Provider>
   );

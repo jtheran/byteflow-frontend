@@ -1,13 +1,8 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
 import { sendChatMessage } from '@/services/ai.service';
-
-interface Message {
-  sender: 'user' | 'ai';
-  text: string;
-}
+import type { Message } from '@/types/chat.types';
 
 export default function AIChatBubble() {
   const [isOpen, setIsOpen] = useState(false);
@@ -36,7 +31,7 @@ export default function AIChatBubble() {
     try {
       const response = await sendChatMessage(userMessage);
       setMessages((prev) => [...prev, { sender: 'ai', text: response.data.reply }]);
-    } catch (error: any) {
+    } catch {
       setMessages((prev) => [
         ...prev, 
         { sender: 'ai', text: '⚠️ Lo siento, no logré conectarme con el motor RAG. Por favor intenta de nuevo.' }
